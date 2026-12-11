@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Lowerleaf: a local, Overleaf-style LaTeX editor for a folder on disk.
+"""Underleaf: a local, Overleaf-style LaTeX editor for a folder on disk.
 
-    lowerleaf [PROJECT_DIR] [--main main.tex] [--port 8090]
+    underleaf [PROJECT_DIR] [--main main.tex] [--port 8090]
 
 Serves a web editor on 127.0.0.1 that reads and writes the project's files in place, compiles
 with latexmk + pdfLaTeX into a cache directory outside the project, and maps between the PDF
@@ -338,7 +338,7 @@ COMPILER = Compiler()
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Lowerleaf"
+    server_version = "Underleaf"
 
     def log_message(self, *a):
         pass
@@ -448,7 +448,7 @@ class Handler(BaseHTTPRequestHandler):
             if p.is_file() and b"\r\n" in p.read_bytes()[:65536]:
                 data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
             p.parent.mkdir(parents=True, exist_ok=True)
-            tmp = p.with_name(f".{p.name}.lowerleaf-tmp")
+            tmp = p.with_name(f".{p.name}.underleaf-tmp")
             tmp.write_bytes(data)
             replace(tmp, p)
         except OSError as e:
@@ -513,7 +513,7 @@ def replace(tmp, p):
 
 
 def trash(p):
-    """Move to the desktop trash (recoverable); fall back to Lowerleaf's own trash folder."""
+    """Move to the desktop trash (recoverable); fall back to Underleaf's own trash folder."""
     if shutil.which("gio") and subprocess.run(["gio", "trash", str(p)], capture_output=True).returncode == 0:
         return "desktop trash"
     dst = TRASH / time.strftime("%Y%m%d-%H%M%S") / relpath(p)
@@ -535,12 +535,12 @@ def main():
         (relpath(p) for p in sorted(ROOT.glob("*.tex")) if "\\documentclass" in read(p)), "main.tex"))
     key = hashlib.sha1(str(ROOT).encode()).hexdigest()[:10]
     cache_home = os.environ.get("XDG_CACHE_HOME") or (os.environ.get("LOCALAPPDATA") if WIN else None)
-    cache = Path(cache_home or Path.home() / ".cache") / "lowerleaf"
+    cache = Path(cache_home or Path.home() / ".cache") / "underleaf"
     OUT = cache / f"{ROOT.name}-{key}"
     TRASH = cache / "trash"
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     url = f"http://127.0.0.1:{a.port}/"
-    print(f"Lowerleaf: {ROOT} (main {MAIN})\n  build: {OUT}\n  TeX:   {TEXBIN or 'NOT FOUND'}\n  open:  {url}", flush=True)
+    print(f"Underleaf: {ROOT} (main {MAIN})\n  build: {OUT}\n  TeX:   {TEXBIN or 'NOT FOUND'}\n  open:  {url}", flush=True)
     if a.open:
         webbrowser.open(url)
     try:
