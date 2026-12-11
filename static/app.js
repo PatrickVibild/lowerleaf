@@ -1,4 +1,4 @@
-/* Lowerleaf client. One file open at a time, like Overleaf; every file keeps its own undo history. */
+/* Underleaf client. One file open at a time, like Overleaf; every file keeps its own undo history. */
 "use strict";
 
 const $ = (id) => document.getElementById(id);
@@ -934,7 +934,7 @@ function fmtSize(n) { return n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFi
 
 (async function init() {
   S.project = (await api("GET", "/api/project")).data;
-  document.title = `${S.project.name} · Lowerleaf`;
+  document.title = `${S.project.name} · Underleaf`;
   $("project-title").textContent = S.project.name;
   S.expanded = new Set(store.get("expanded:" + S.project.root, []));
   S.showJunk = store.get("showJunk", false); $("btn-junk").classList.toggle("active", S.showJunk);
