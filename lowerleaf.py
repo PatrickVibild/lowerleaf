@@ -20,13 +20,21 @@ import subprocess
 import threading
 import time
 import urllib.parse
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+WIN = os.name == "nt"
 HERE = Path(__file__).resolve().parent
 STATIC = HERE / "static"
 IGNORE = {".git", ".claude", "node_modules", "__pycache__", ".venv", ".mypy_cache",
           ".pytest_cache", ".ruff_cache", ".DS_Store", ".idea", ".vscode"}
+# Fixed types for what we serve: on Windows, mimetypes reads the registry, which can map .js/.css
+# to text/plain, and browsers then refuse the stylesheet and the PDF.js worker.
+TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript",
+         ".css": "text/css", ".json": "application/json", ".pdf": "application/pdf", ".svg": "image/svg+xml",
+         ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+         ".webp": "image/webp", ".map": "application/json"}
 LATEX_JUNK = re.compile(r"\.(aux|log|fls|fdb_latexmk|synctex\.gz|out|toc|lof|lot|blg|bbl|bcf|run\.xml|xdv)$")
 
 ROOT: Path = Path.cwd()
@@ -36,12 +44,15 @@ TRASH: Path = Path()
 
 
 def tex_bin():
-    """Directory holding latexmk: PATH first, then a user TeX Live install."""
+    """Directory holding latexmk: PATH first, then the usual TeX Live install folders."""
     found = shutil.which("latexmk")
     if found:
         return str(Path(found).parent)
-    cands = sorted(glob.glob(os.path.expanduser("~/.local/texlive/*/bin/*-linux")) +
-                   glob.glob("/usr/local/texlive/*/bin/*-linux"))
+    exe = "latexmk.exe" if WIN else "latexmk"
+    pats = ["~/.local/texlive/*/bin/*", "/usr/local/texlive/*/bin/*", "C:/texlive/*/bin/*",
+            "~/AppData/Local/Programs/MiKTeX/miktex/bin/*", "C:/Program Files/MiKTeX/miktex/bin/*"]
+    cands = sorted(d for pat in pats for d in glob.glob(os.path.expanduser(pat))
+                   if os.path.isfile(os.path.join(d, exe)))
     return cands[-1] if cands else None
 
 
@@ -106,10 +117,19 @@ def tree(d):
 # ---------------------------------------------------------------------------------------------
 # Compile
 
+def kill_tree(proc, hard=False):
+    """Stop latexmk and the pdflatex/bibtex it started."""
+    if WIN:
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+    else:
+        os.killpg(proc.pid, signal.SIGKILL if hard else signal.SIGTERM)
+
+
 class Compiler:
     def __init__(self):
         self.lock = threading.Lock()
         self.proc = None
+        self.stopped = False
         self.last = None
 
     def run(self):
@@ -117,22 +137,24 @@ class Compiler:
             return {"status": "busy"}
         try:
             if not TEXBIN:
-                return {"status": "error", "message": "latexmk not found (no TeX Live on PATH or in ~/.local/texlive)"}
+                return {"status": "error", "message": "latexmk not found (no TeX Live or MiKTeX on PATH)"}
             OUT.mkdir(parents=True, exist_ok=True)
             stem = Path(MAIN).stem
             cmd = ["latexmk", "-pdf", "-f", "-interaction=nonstopmode", "-file-line-error",
                    "-synctex=1", f"-outdir={OUT}", MAIN]
             t0 = time.time()
+            self.stopped = False
             self.proc = subprocess.Popen(cmd, cwd=ROOT, env=env(), stdout=subprocess.PIPE,
-                                         stderr=subprocess.STDOUT, text=True, errors="replace",
-                                         start_new_session=True)
+                                         stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                                         errors="replace", start_new_session=not WIN)
             try:
                 stdout, _ = self.proc.communicate(timeout=600)
                 code = self.proc.returncode
             except subprocess.TimeoutExpired:
-                os.killpg(self.proc.pid, signal.SIGKILL)
+                kill_tree(self.proc, hard=True)
                 stdout, code = self.proc.communicate()[0], -9
-            stopped = code < 0
+                self.stopped = True
+            stopped = self.stopped or code < 0
             self.proc = None
             log = read(OUT / f"{stem}.log")
             blg = read(OUT / f"{stem}.blg")
@@ -154,35 +176,39 @@ class Compiler:
     def stop(self):
         p = self.proc
         if p and p.poll() is None:
-            os.killpg(p.pid, signal.SIGTERM)
+            self.stopped = True
+            kill_tree(p)
             return True
         return False
 
 
 def read(p):
     try:
-        return Path(p).read_text(errors="replace")
+        return Path(p).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
 
 
-FILE_LINE = re.compile(r"^((?:\.{0,2}/)?[^:\n]*?\.(?:tex|sty|cls|bib|bbl|cfg|def|clo|ltx)):(\d+): (.*)$")
+FILE_LINE = re.compile(r"^((?:[A-Za-z]:)?[^:\n]*?\.(?:tex|sty|cls|bib|bbl|cfg|def|clo|ltx)):(\d+): (.*)$")
 WARN = re.compile(r"^(?:LaTeX|Package (\S+)|Class (\S+)) Warning: (.*)$")
 BADBOX = re.compile(r"^((?:Over|Under)full \\[hv]box .*?)(?: (?:in paragraph |detected )?at lines? (\d+)(?:--\d+)?)?$")
 INPUT_LINE = re.compile(r"on input line (\d+)")
 
 
 def clean_file(f):
-    f = f.strip()
-    if OUT.parts and f.startswith(str(OUT) + "/"):
-        return f[len(str(OUT)) + 1:]
-    if f.startswith(str(ROOT)):
-        f = f[len(str(ROOT)):]
+    """A path from TeX or SyncTeX as a project-relative path with / (Windows: \\, drive, any case)."""
+    f = f.strip().replace("\\", "/")
+    fold = (lambda x: x.lower()) if WIN else (lambda x: x)
+    for base in (OUT, ROOT):
+        b = base.as_posix().rstrip("/") if base.parts else ""
+        if b and fold(f).startswith(fold(b) + "/"):
+            f = f[len(b) + 1:]
+            break
     f = re.sub(r"^(\./)+", "", f.lstrip("/"))
     return f
 
 
-PAREN = re.compile(r"\(((?:\.{0,2}/|/)[^\s()]+)|\(|\)")
+PAREN = re.compile(r"\(((?:[A-Za-z]:|\.{0,2})[/\\][^\s()]+)|\(|\)")
 
 
 def parse_log(log):
@@ -266,7 +292,8 @@ def parse_blg(blg):
 
 def synctex(args):
     try:
-        r = subprocess.run(["synctex", *args], cwd=ROOT, env=env(), capture_output=True, text=True, timeout=20)
+        r = subprocess.run(["synctex", *args], cwd=ROOT, env=env(), capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=20)
     except (OSError, subprocess.TimeoutExpired):
         return []
     recs, cur = [], None
@@ -286,14 +313,15 @@ def sync_edit(page, x, y):
     pdf = OUT / (Path(MAIN).stem + ".pdf")
     for r in synctex(["edit", "-o", f"{page}:{x}:{y}:{pdf}", "-d", str(OUT)]):
         if r.get("Input") and r.get("Line"):
-            f = clean_file(os.path.normpath(r["Input"]) if r["Input"].startswith("/") else r["Input"])
+            f = clean_file(os.path.normpath(r["Input"]) if os.path.isabs(r["Input"]) else r["Input"])
             return {"file": f, "line": max(1, int(r["Line"])), "column": max(0, int(r.get("Column", "0") or 0))}
     return None
 
 
 def sync_view(file, line):
     pdf = OUT / (Path(MAIN).stem + ".pdf")
-    for name in (str(ROOT / file), "./" + file, file):
+    names = dict.fromkeys((str(ROOT / file), (ROOT / file).as_posix(), "./" + file, file))
+    for name in names:
         recs = [r for r in synctex(["view", "-i", f"{line}:0:{name}", "-o", str(pdf), "-d", str(OUT)])
                 if "Page" in r and "h" in r]
         if recs:
@@ -341,7 +369,7 @@ class Handler(BaseHTTPRequestHandler):
     def file(self, p, ctype=None):
         if not p.is_file():
             return self.send(404, {"error": "not found"})
-        ctype = ctype or mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+        ctype = ctype or TYPES.get(p.suffix.lower()) or mimetypes.guess_type(p.name)[0] or "application/octet-stream"
         self.send(200, p.read_bytes(), ctype)
 
     def check_origin(self):
@@ -379,7 +407,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not is_text(p):
                     return self.send(200, {"path": relpath(p), "binary": True, "size": st.st_size, "mtime": str(st.st_mtime_ns)})
                 return self.send(200, {"path": relpath(p), "binary": False, "mtime": str(st.st_mtime_ns),
-                                       "content": p.read_text(errors="replace")})
+                                       "content": p.read_text(encoding="utf-8", errors="replace")})
             if path == "/api/stat":
                 p = safe(q.get("path"))
                 return self.send(200, {"exists": p.exists(), "mtime": str(p.stat().st_mtime_ns) if p.exists() else None})
@@ -415,10 +443,16 @@ class Handler(BaseHTTPRequestHandler):
         if p.exists() and base and q.get("force") != "1" and str(p.stat().st_mtime_ns) != base:
             return self.send(409, {"error": "changed on disk", "mtime": str(p.stat().st_mtime_ns)})
         data = self.body()
-        p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_name(f".{p.name}.lowerleaf-tmp")
-        tmp.write_bytes(data)
-        os.replace(tmp, p)
+        try:
+            # The editor sends LF; keep CRLF files CRLF (git on Windows checks files out that way).
+            if p.is_file() and b"\r\n" in p.read_bytes()[:65536]:
+                data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+            p.parent.mkdir(parents=True, exist_ok=True)
+            tmp = p.with_name(f".{p.name}.lowerleaf-tmp")
+            tmp.write_bytes(data)
+            replace(tmp, p)
+        except OSError as e:
+            return self.send(500, {"error": f"could not save: {e}"})
         return self.send(200, {"mtime": str(p.stat().st_mtime_ns)})
 
     # POST: compile, stop, file operations
@@ -444,7 +478,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {"path": relpath(p)})
             if path == "/api/rename":
                 src, dst = safe(b["from"]), safe(b["to"])
-                if dst.exists():
+                # On a case-insensitive disk, a.tex -> A.tex "exists" but is the same file.
+                if dst.exists() and not (src.exists() and os.path.samefile(src, dst)):
                     return self.send(409, {"error": f"{b['to']} already exists"})
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 src.rename(dst)
@@ -459,6 +494,22 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403, {"error": "outside the project"})
         except (KeyError, ValueError, OSError) as e:
             return self.send(400, {"error": str(e)})
+
+
+def replace(tmp, p):
+    """os.replace, retried: on Windows it fails while another program (antivirus, a sync client,
+    a viewer) briefly has the file open."""
+    for attempt in range(20):
+        try:
+            return os.replace(tmp, p)
+        except PermissionError:
+            if not WIN or attempt == 19:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+                raise
+            time.sleep(0.1)
 
 
 def trash(p):
@@ -483,14 +534,15 @@ def main():
     MAIN = a.main or ("main.tex" if (ROOT / "main.tex").exists() else next(
         (relpath(p) for p in sorted(ROOT.glob("*.tex")) if "\\documentclass" in read(p)), "main.tex"))
     key = hashlib.sha1(str(ROOT).encode()).hexdigest()[:10]
-    cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "lowerleaf"
+    cache_home = os.environ.get("XDG_CACHE_HOME") or (os.environ.get("LOCALAPPDATA") if WIN else None)
+    cache = Path(cache_home or Path.home() / ".cache") / "lowerleaf"
     OUT = cache / f"{ROOT.name}-{key}"
     TRASH = cache / "trash"
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     url = f"http://127.0.0.1:{a.port}/"
     print(f"Lowerleaf: {ROOT} (main {MAIN})\n  build: {OUT}\n  TeX:   {TEXBIN or 'NOT FOUND'}\n  open:  {url}", flush=True)
     if a.open:
-        subprocess.Popen(["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        webbrowser.open(url)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
