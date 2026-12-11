@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lowerleaf</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M6 26C6 14 14 6 27 5c-1 13-9 21-21 21z' fill='%23138a07'/%3E%3Cpath d='M6 26 18 14' stroke='%231b222c' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/vendor/cm/codemirror.min.css">
+<link rel="stylesheet" href="/static/vendor/cm/dialog.min.css">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" width="20" height="20" aria-hidden="true"><path d="M6 26C6 14 14 6 27 5c-1 13-9 21-21 21z" fill="#138a07"/><path d="M6 26 18 14" stroke="#1b222c" stroke-width="2"/></svg>
+    <span>Lowerleaf</span>
+  </div>
+  <div class="project-title" id="project-title"></div>
+  <div class="topbar-right">
+    <div class="seg" role="group" aria-label="Layout">
+      <button data-layout="editor" title="Editor only">Editor</button>
+      <button data-layout="split" title="Editor &amp; PDF">Split</button>
+      <button data-layout="pdf" title="PDF only">PDF</button>
+    </div>
+  </div>
+</header>
+
+<main class="layout" id="layout">
+  <aside class="sidebar" id="sidebar">
+    <div class="pane-toolbar">
+      <button class="icon-btn" id="btn-new-file" title="New file"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm4 18H6V4h7v5h5zm-7-8v-2h2v2h2v2h-2v2h-2v-2H9v-2z"/></svg></button>
+      <button class="icon-btn" id="btn-new-dir" title="New folder"><svg viewBox="0 0 24 24"><path d="M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm0 12H4V6h5.2l2 2H20zm-8-1h2v-2h2v-2h-2v-2h-2v2h-2v2h2z"/></svg></button>
+      <button class="icon-btn" id="btn-rename" title="Rename"><svg viewBox="0 0 24 24"><path d="M3 17.3V21h3.8l11-11.1-3.7-3.7zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.7 3.7z"/></svg></button>
+      <button class="icon-btn" id="btn-delete" title="Delete (to trash)"><svg viewBox="0 0 24 24"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6zM8 9h8v10H8zm7.5-5-1-1h-5l-1 1H5v2h14V4z"/></svg></button>
+      <span class="spacer"></span>
+      <button class="icon-btn" id="btn-junk" title="Show LaTeX build files"><svg viewBox="0 0 24 24"><path d="M12 6.5c3.8 0 7.2 2.1 8.8 5.5-1.6 3.4-5 5.5-8.8 5.5S4.8 15.4 3.2 12C4.8 8.6 8.2 6.5 12 6.5m0-2C7 4.5 2.7 7.6 1 12c1.7 4.4 6 7.5 11 7.5s9.3-3.1 11-7.5c-1.7-4.4-6-7.5-11-7.5zm0 5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5m0-2c-2.5 0-4.5 2-4.5 4.5s2 4.5 4.5 4.5 4.5-2 4.5-4.5-2-4.5-4.5-4.5z"/></svg></button>
+    </div>
+    <div class="file-tree" id="file-tree" tabindex="0"></div>
+  </aside>
+  <div class="splitter" data-split="sidebar"></div>
+
+  <section class="editor-pane" id="editor-pane">
+    <div class="pane-toolbar">
+      <div class="breadcrumb" id="breadcrumb"></div>
+      <span class="save-state" id="save-state"></span>
+      <span class="spacer"></span>
+      <button class="icon-btn" id="btn-sync-pdf" title="Go to code location in PDF (Ctrl+.)"><svg viewBox="0 0 24 24"><path d="M12 4l-1.4 1.4 5.6 5.6H4v2h12.2l-5.6 5.6L12 20l8-8z"/></svg></button>
+    </div>
+    <div class="banner" id="banner" hidden></div>
+    <div class="editor-host" id="editor-host"></div>
+    <div class="preview-host" id="preview-host" hidden></div>
+  </section>
+  <div class="splitter" data-split="editor"></div>
+
+  <section class="pdf-pane" id="pdf-pane">
+    <div class="pane-toolbar">
+      <div class="compile-group">
+        <button class="btn-compile" id="btn-compile" title="Recompile (Ctrl+S / Ctrl+Enter)">
+          <svg class="spin-icon" viewBox="0 0 24 24"><path d="M17.7 6.3A8 8 0 1 0 19.7 14h-2.1A6 6 0 1 1 12 6a5.9 5.9 0 0 1 4.2 1.8L13 11h7V4z"/></svg>
+          <span id="compile-label">Recompile</span>
+        </button>
+        <button class="btn-compile caret" id="btn-compile-menu" title="Compile options"><svg viewBox="0 0 24 24"><path d="M7 10l5 5 5-5z"/></svg></button>
+        <div class="menu" id="compile-menu" hidden>
+          <div class="menu-head">Auto compile</div>
+          <label><input type="radio" name="auto" value="on"> On (after each save)</label>
+          <label><input type="radio" name="auto" value="off"> Off</label>
+          <div class="menu-sep"></div>
+          <button id="btn-stop">Stop compilation</button>
+        </div>
+      </div>
+      <button class="icon-btn logs-btn" id="btn-logs" title="Logs and output files">
+        <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm4 18H6V4h7v5h5zM8 12h8v2H8zm0 4h8v2H8z"/></svg>
+        <span class="badge" id="logs-badge" hidden></span>
+      </button>
+      <a class="icon-btn" id="btn-download" title="Download PDF" download><svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7zM5 18v2h14v-2z"/></svg></a>
+      <span class="compile-time" id="compile-time"></span>
+      <span class="spacer"></span>
+      <div class="page-nav" id="page-nav" hidden>
+        <button class="icon-btn" id="btn-page-prev" title="Previous page"><svg viewBox="0 0 24 24"><path d="M7.4 15.4 12 10.8l4.6 4.6L18 14l-6-6-6 6z"/></svg></button>
+        <input id="page-input" type="text" inputmode="numeric" title="Go to page" aria-label="Page">
+        <span id="page-count"></span>
+        <button class="icon-btn" id="btn-page-next" title="Next page"><svg viewBox="0 0 24 24"><path d="M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z"/></svg></button>
+      </div>
+      <button class="icon-btn" id="btn-pdf-dark" title="Dark PDF"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9c0-.5 0-1-.1-1.4A5.4 5.4 0 0 1 12 4.1c0-.4 0-.7.1-1.1H12z"/></svg></button>
+      <button class="icon-btn" id="btn-zoom-out" title="Zoom out"><svg viewBox="0 0 24 24"><path d="M19 13H5v-2h14z"/></svg></button>
+      <select id="zoom" title="Zoom">
+        <option value="fit-width">Fit width</option>
+        <option value="fit-page">Fit page</option>
+        <option value="0.5">50%</option><option value="0.75">75%</option><option value="1">100%</option>
+        <option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option><option value="3">300%</option>
+      </select>
+      <button class="icon-btn" id="btn-zoom-in" title="Zoom in"><svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z"/></svg></button>
+    </div>
+    <div class="pdf-body">
+      <div class="pdf-viewer" id="pdf-viewer" tabindex="0"><div class="pdf-empty" id="pdf-empty">Recompile to see the PDF.</div></div>
+      <div class="logs" id="logs" hidden></div>
+    </div>
+  </section>
+</main>
+
+<div class="ctx-menu" id="ctx-menu" hidden></div>
+<div class="toast" id="toast" hidden></div>
+
+<script src="/static/vendor/cm/codemirror.min.js"></script>
+<script src="/static/vendor/cm/stex.min.js"></script>
+<script src="/static/vendor/cm/searchcursor.min.js"></script>
+<script src="/static/vendor/cm/dialog.min.js"></script>
+<script src="/static/vendor/cm/search.min.js"></script>
+<script src="/static/vendor/cm/jump-to-line.min.js"></script>
+<script src="/static/vendor/cm/matchbrackets.min.js"></script>
+<script src="/static/vendor/cm/closebrackets.min.js"></script>
+<script src="/static/vendor/cm/active-line.min.js"></script>
+<script src="/static/vendor/pdfjs/pdf.min.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
